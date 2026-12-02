@@ -2,6 +2,8 @@
 
 **Inkling-2-Mini 26B IQ3_XXS / Saluki-27B Qwen3.8 IQ2-mix using a 16 GB RX 9070 XT, No ROCm install.** Inkling-2-Mini 26B decodes at up to **221 tok/s** and Saluki-27B (Qwen3.8) at **163 tok/s**, behind an OpenAI-compatible API.
 
+> Fork of [SaloQT/rdna4-amd-infer](https://github.com/SaloQT/rdna4-amd-infer) adding RDNA4 (`gfx1201`) kernels, 256K context, CJK+ASCII MTP drafting, and Windows DXGI VRAM reservation for [Ternary Bonsai 2.5 27B](#ternary-bonsai-25-27b-q2_0--mtp--vision-256k-16-gb-rx-9070-xt) (English + [繁體中文](#繁體中文說明rx-9070-xt-16-gb256k-上下文優化版)).
+
 [**Live dashboard**](https://saloqt.github.io/rdna4-amd-infer/) · [Fast defaults](#fast-defaults-16-gb-vram) · [Watch the demo](#live-demo) · [Quick start](#quick-start-windows--linux) · [Benchmarks](#rx-9070-xt-benchmarks) · [FAQ](#faq)
 
   <a href="https://saloqt.github.io/rdna4-amd-infer/">
@@ -52,7 +54,7 @@ powershell -File engine\serve-inkling2.ps1 -Ctx 262144
 powershell -File engine\serve-saluki.ps1
 ```
 
-**Ternary Bonsai 2.5 27B 32K (default):** `q8` KV (~8.5 GB VRAM free), `--draft 0`, `--think-temp 1.0`, `--temp 0.7`, `--top-k 20`, `--top-p 0.95`.
+**Ternary Bonsai 2.5 27B 256K (default):** dynamic `q8` KV (`IE_KV_GROW=1`), `--draft 7` (`pmin 0.42`) with zero-copy 98K CJK+ASCII draft head, 8 RDNA4 `Q2_0`/Hadamard kernels, DXGI local VRAM reservation, GPU vision (`mmproj-Q8_0`), `--think-temp 1.0`, `--temp 0.7`, `--top-k 20`, `--top-p 0.95` (~137 tok/s Open WebUI median, 179 tok/s at 16.5K prompt).
 ```powershell
 powershell -File engine\serve-bonsai.ps1
 ```
@@ -100,7 +102,7 @@ python ../scripts/inkling2_dspark_convert.py \
 powershell -File serve-inkling2.ps1              # Inkling-2-Mini (96K f16 KV + DSpark + shortlist)
 powershell -File serve-inkling2.ps1 -Ctx 262144  # Inkling-2-Mini (256K q4rot global KV + DSpark)
 powershell -File serve-saluki.ps1                # Saluki-27B (128K q8 KV + MTP7)
-powershell -File serve-bonsai.ps1                # Ternary Bonsai 2.5 27B (32K q8 KV)
+powershell -File serve-bonsai.ps1                # Ternary Bonsai 2.5 27B (256K q8 KV + MTP7 + Vision)
 ```
 
 ### Linux (ROCm + AMD clang 22 or newer)
@@ -113,7 +115,7 @@ cd engine && make                # GPU_CC=/path/to/clang if the AMD clang is not
 
 Model weights are not included. For Inkling-2-Mini, put [`Inkling-2-Mini-Uncensored-AD-IQ3_XXS.gguf`](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF) (or the [plain one](https://huggingface.co/AtomicChat/Inkling-2-Mini-GGUF)) in `models/` and pass it with `-Model`, or save it as `models/Inkling-2-Mini-Uncensored-IQ3_XXS.gguf`, the name `serve-inkling2.ps1` and step 2 above look for. llama.cpp-converted and this repo's GGUF layouts both load ([details](engine/SERVE.md#inkling-2-mini-gguf-layouts)). Long-context and vision options are in the [technical notes](docs/technical-notes.md).
 
-For Ternary Bonsai 2.5 27B, save [`Ternary-Bonsai-2.5-27B-Q2_0.gguf`](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) as `models/Ternary-Bonsai-2.5-27B-Q2_0.gguf`, the name `serve-bonsai.ps1` looks for (`-Model` for another path). Details: [`engine/SERVE.md`](engine/SERVE.md#ternary-bonsai-25-27b-q2_0).
+For Ternary Bonsai 2.5 27B, save [`Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf`](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) (for MTP speculative decoding, plus optional `Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf` for vision) or `Ternary-Bonsai-2.5-27B-Q2_0.gguf` in `models/`, the names `serve-bonsai.ps1` looks for (`-Model` for another path). Details: [`engine/SERVE.md`](engine/SERVE.md#ternary-bonsai-25-27b-q2_0).
 
 ## <img src="docs/icons/gauge.svg" width="20" height="20" align="absmiddle" alt=""/> RX 9070 XT benchmarks
 
@@ -225,20 +227,55 @@ Setup details:
 
 </details>
 
-### Ternary Bonsai 2.5 27B (`Q2_0`, 16 GB)
+### Ternary Bonsai 2.5 27B (`Q2_0` + MTP + Vision, 256K, 16 GB RX 9070 XT)
 
-The 7.7 GB `Q2_0` file (ternary weights, Hadamard-folded) is read as 2-bit blocks on the CPU and the GPU: the GEMV kernels take the 72-byte super-blocks directly, and `ie_hadq` rotates each activation (signs, then a block-wise Walsh-Hadamard transform) before its Q8 quantization.
+Optimized build of `rdna4-amd-infer` for running PrismML Ternary Bonsai 2.5 27B on an AMD Radeon RX 9070 XT (16 GB, Windows 11 WDDM) at 256K context without host RAM spill.
 
-| Metric | Value |
-|---|---:|
-| Plain `T=1` decode, `ie-run` | **71.2 tok/s** (`14.05 ms` GPU, 519 GB/s) |
-| Live `ie-serve` decode (65-token prompt) | **65-66 tok/s** greedy and sampled |
-| Prefill, 120 tokens (`ie-run`) / 65 tokens (`ie-serve`) | **276 / 246 tok/s** |
-| VRAM free after load | **8.5 GB** of 17.1 GB (q8 KV, 4096 context) |
-| Top-1 vs llama.cpp `b11669` (CPU, 12 prompt positions) | **12 / 12** |
-| GPU vs CPU logits (same positions) | top-1 **12 / 12**, largest logit difference 0.10, mean KL 5.5e-5 |
+What changed on top of upstream (`9b6b970`):
 
-One RX 9070 XT on 2026-11-30, `IE_KV_Q8=1`, no drafts. Prefill runs the 8-token GEMV kernel, so the weights are read once per 8 prompt tokens.
+- Custom `gfx1201` kernels in `engine/kernels/ie_saluki_q20_bonsai.inc` for 2-bit ternary `Q2_0` GEMV (`t1`/`t4`/`t8`/`t16`), prefill GEMM (`rq128_q20`), and fused Hadamard-1024 RMSNorm / SwiGLU (`0` VGPR/SGPR spills).
+- Zero-copy 98,304-row CJK+ASCII/code raw `Q2_0` draft head (`0.39 MB` on GPU, saving `141.6 MB` VRAM over dequantizing the full output matrix).
+- Dynamic `at_part` scratch buffer (`16 MiB` startup, growing up to `219.5 MiB` at 256K) and vision scratch sharing with the main arena (`0 MiB` extra VRAM).
+- Windows DXGI local VRAM reservation (`IDXGIAdapter3::SetVideoMemoryReservation`), raising available local VRAM budget from `8.25 GiB` to `15.06 GiB` when desktop apps like Chrome or Blender are open.
+- Adaptive MTP draft stopping based on cumulative draft survival probability (`cp_min` / `g8`).
+
+#### Measured performance (RX 9070 XT 16 GB, Windows 11, 2026-12-03)
+
+| Workload | Baseline (`IE_BONSAI_KERNELS=0`, `f16` KV, no draft) | Optimized (RDNA4 kernels, `q8` KV, MTP 7) | Notes |
+|---|---:|---:|---|
+| Open WebUI live streaming (256K ctx) | 62.7 tok/s (32K) | **136.8 tok/s** median (`122.5-147.3`) | 3-pass average over math, Python, Chinese chat |
+| Long-context decode (`16.5K` prompt, 256K ctx) | does not fit at 256K | **179.4 tok/s** (`5.56` tok/step) | `522.0 tok/s` prefill, `8.73 GiB` VRAM, `0 MiB` spill |
+| 4K prompt prefill (`ie-run`, WikiText-2) | 188.8 tok/s | **256.0 tok/s** | `1.36x` faster |
+
+#### Accuracy and fidelity checks
+
+All checks used `Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf` with greedy decoding (`temperature=0`, `reasoning_effort=low`, `reasoning_budget=2048`, `max_tokens=3072`).
+
+| Benchmark | Scope | Result | Reference / Comparison |
+|---|---|---:|---|
+| WikiText-2 Raw PPL | 2,048 tokens (1,791 scored) / 4,096 tokens (3,583 scored) | **7.7378** (2K) / **11.1494** (4K) | `f16` KV baseline: `7.8051` (2K) / `11.2650` (4K) |
+| Logit KLD vs upstream `q8` KV | 1,791 positions | mean **0.000228**, **99.55%** same top-1 | isolates custom RDNA4 kernel error |
+| Logit KLD vs upstream `f16` KV | 1,791 positions | mean **0.000493**, **99.33%** same top-1 | end-to-end difference including `q8` KV |
+| OpenAI HumanEval | Full 164 / 164 tasks | **161 / 164 (98.17%)**, `157.1 tok/s` med | `2` truncated at 3,072 tokens |
+| OpenAI GSM8K (subset) | First 100 consecutive test problems (`test[0:100]`) | **96 / 100 (96.0%)**, `133.6 tok/s` med | `95%` Wilson CI: `90.2%-98.4%`, `0` truncated |
+| GSM8K 20-problem A/B (`test[0:20]`) | Baseline vs Optimized (identical prompt) | **19/20** vs **18/20** (`19/20` exact match) | `63.7 -> 135.0 tok/s` (`2.12x` tok/s, `2.33x` wall) |
+
+#### Trade-offs and known limits
+
+- Target GPU: custom kernels are built for RDNA4 (`gfx1201`, RX 9070 / 9070 XT). Other architectures fall back to generic HIP kernels.
+- Draft head coverage: the zero-copy draft head uses the 98,304 most frequent CJK + ASCII/code rows instead of the full 248K vocabulary. Rare tokens outside that table are still sampled accurately by the target verifier, just not drafted.
+- Context vs KV precision: 256K relies on `q8` KV quantization rather than `f16`. In the 1,791-position WikiText-2 check above, switching `f16 -> q8` KV caused a `0.000360` mean KL divergence and lowered perplexity slightly (`7.8051 -> 7.7641`).
+- Windows stability: do not enable `IE_MTP_Q8=1` (evicts VRAM at 256K) or `IE_FLUSH_EVERY=128` (stalls on Windows ROCm NULL stream).
+
+#### 繁體中文說明（RX 9070 XT 16 GB／256K 上下文優化版）
+
+本分支基於 [`SaloQT/rdna4-amd-infer`](https://github.com/SaloQT/rdna4-amd-infer)（commit `9b6b970`），專門針對 AMD Radeon RX 9070 XT（16 GB、Windows 11）最佳化 PrismML Ternary Bonsai 2.5 27B，在 256K 長上下文與圖片輸入同時啟用下，避免溢位到系統記憶體並將日常串流速度推上 130+ tok/s。
+
+主要改動包含 8 支零溢位 RDNA4 專用計算核心、免複製的 98,304 詞草稿表（保留完整常用繁簡中文、英文與程式碼，省下 141.6 MB 顯存）、動態 256K 緩衝配置，以及 Windows DXGI 顯存保留（開啟 Chrome 或 Blender 時仍維持 15.06 GiB 可用配額）。
+
+公開基準實測（溫度 0、精簡思考模式）：WikiText-2 與原版 8-bit KV 首選詞一致率 99.55%（平均 KL 誤差 0.000228）；OpenAI HumanEval 全套 164 題通過 161 題（98.17%，中位數 157.1 tok/s）；GSM8K 測試集前 100 題答對 96 題（96.0%，中位數 133.6 tok/s）；前 20 題與原版未加速（32K、FP16 KV）對照，答案 19/20 一致，生成速度從 63.7 提升至 135.0 tok/s（2.12 倍）。
+
+Windows 免安裝完整 ROCm，編譯後執行 `pwsh -File engine\serve-bonsai.ps1` 即可於 `http://127.0.0.1:8090/v1` 啟動預設配置（256K 上下文、q8 KV、7 步草稿預測與圖片理解）。請勿手動開啟 `IE_MTP_Q8=1`（256K 會溢位）或 `IE_FLUSH_EVERY=128`（Windows ROCm 會卡住）。
 
 ## Go deeper
 
