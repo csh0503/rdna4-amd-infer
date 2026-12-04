@@ -2,11 +2,11 @@
 
 Fork of [`SaloQT/rdna4-amd-infer`](https://github.com/SaloQT/rdna4-amd-infer) adding custom RDNA4 (`gfx1201`) `Q2_0`/Hadamard kernels, a zero-copy CJK+ASCII MTP draft head, dynamic 256K memory growth, and Windows DXGI local VRAM reservation for **PrismML Ternary Bonsai 2.5 27B** on a 16 GB AMD Radeon RX 9070 XT.
 
-[Speed & Benchmarks](#measured-performance-rx-9070-xt-16-gb-windows-11-2026-12-03) · [Accuracy Checks](#accuracy-and-fidelity-checks) · [Quick Start](#quick-start-windows) · [繁體中文說明](#繁體中文說明rx-9070-xt-16-gb256k-上下文優化版) · [Upstream Models](#upstream-engine-and-other-models-saloqtrdna4-amd-infer) · [Credit and License](#credit-and-license)
+[Speed & Benchmarks](#measured-performance-rx-9070-xt-16-gb-windows-11-2026-12-0304) · [Accuracy Checks](#accuracy-and-fidelity-checks) · [Quick Start](#quick-start-windows) · [繁體中文說明](#繁體中文說明rx-9070-xt-16-gb256k-上下文優化版) · [Upstream Models](#upstream-engine-and-other-models-saloqtrdna4-amd-infer) · [Credit and License](#credit-and-license)
 
 ## What this fork adds (Ternary Bonsai 2.5 27B at 256K)
 
-Upstream (`9b6b970`) includes base `Q2_0` CPU/GPU support for Ternary Bonsai 2.5 27B at 32K without speculative drafting (`65-66 tok/s`). This fork makes Bonsai 2.5 27B usable as a daily 256K Windows desktop model in 16 GB VRAM:
+Upstream base (`90f9ca1`, with [PR #54](https://github.com/SaloQT/rdna4-amd-infer/pull/54) merged): these Bonsai 2.5 27B RDNA4 kernels, zero-copy MTP head, and 256K defaults are now merged into upstream `main` (along with the follow-up `raw_gemm_ok` prefill fix that doubled `Q2_0` prefill speed past `1,070 tok/s`). This fork keeps the updated benchmarks, documentation, and latest upstream vision/sampling fixes ready to clone:
 
 - Custom `gfx1201` kernels in [`engine/kernels/ie_saluki_q20_bonsai.inc`](engine/kernels/ie_saluki_q20_bonsai.inc) for 2-bit ternary `Q2_0` GEMV (`t1`/`t4`/`t8`/`t16`), prefill GEMM (`rq128_q20`), and fused Hadamard-1024 RMSNorm / SwiGLU (`0` VGPR/SGPR spills).
 - Zero-copy 98,304-row CJK+ASCII/code raw `Q2_0` MTP draft head (`0.39 MB` on GPU, saving `141.6 MB` VRAM over dequantizing the full 248K output matrix).
@@ -14,15 +14,15 @@ Upstream (`9b6b970`) includes base `Q2_0` CPU/GPU support for Ternary Bonsai 2.5
 - Windows DXGI local VRAM reservation (`IDXGIAdapter3::SetVideoMemoryReservation`), raising available local VRAM budget from `8.25 GiB` to `15.06 GiB` when desktop apps like Chrome or Blender are open.
 - Adaptive MTP draft stopping based on cumulative draft survival probability (`cp_min` / `g8`).
 
-Upstream PR branch: [`feat/bonsai25-rdna4-256k`](https://github.com/csh0503/rdna4-amd-infer/tree/feat/bonsai25-rdna4-256k) carries only the engine, kernel, and `SERVE.md` changes cleanly on top of `SaloQT/rdna4-amd-infer`.
+Merged upstream PR: [SaloQT/rdna4-amd-infer#54](https://github.com/SaloQT/rdna4-amd-infer/pull/54) (original submission branch kept at [`feat/bonsai25-rdna4-256k`](https://github.com/csh0503/rdna4-amd-infer/tree/feat/bonsai25-rdna4-256k)).
 
-## Measured performance (RX 9070 XT 16 GB, Windows 11, 2026-12-03)
+## Measured performance (RX 9070 XT 16 GB, Windows 11, 2026-12-03/04)
 
 | Workload | Baseline (`IE_BONSAI_KERNELS=0`, `f16` KV, no draft) | This Fork (RDNA4 kernels, `q8` KV, MTP 7) | Notes |
 |---|---:|---:|---|
+| 3.2K cold prefill + decode (256K ctx, post-merge) | 188.8 tok/s prefill (4K) | **1,078.7 tok/s** prefill · **180.8 tok/s** decode | `3,276` prompt tokens in `3.04 s` (`196.5 tok/s` server, `8,435 MB` free VRAM) |
 | Open WebUI live streaming (256K ctx) | 62.7 tok/s (32K) | **136.8 tok/s** median (`122.5-147.3`) | 3-pass average over math, Python, Chinese chat |
-| Long-context decode (`16.5K` prompt, 256K ctx) | does not fit at 256K | **179.4 tok/s** (`5.56` tok/step) | `522.0 tok/s` prefill, `8.73 GiB` VRAM, `0 MiB` spill |
-| 4K prompt prefill (`ie-run`, WikiText-2) | 188.8 tok/s | **256.0 tok/s** | `1.36x` faster |
+| Long-context decode (`16.5K` prompt, 256K ctx) | does not fit at 256K | **179.4 tok/s** (`5.56` tok/step) | `8.73 GiB` VRAM, `0 MiB` spill (pre-PR-merge `522.0 tok/s` prefill) |
 
 ## Accuracy and fidelity checks
 
@@ -65,7 +65,7 @@ powershell -File serve-bonsai.ps1
 
 ## 繁體中文說明（RX 9070 XT 16 GB／256K 上下文優化版）
 
-本分支基於 [`SaloQT/rdna4-amd-infer`](https://github.com/SaloQT/rdna4-amd-infer)（commit `9b6b970`），專門針對 AMD Radeon RX 9070 XT（16 GB、Windows 11）最佳化 PrismML Ternary Bonsai 2.5 27B，在 256K 長上下文與圖片輸入同時啟用下，避免溢位到系統記憶體並將日常串流速度推上 130+ tok/s。
+本分支已同步合入 [`SaloQT/rdna4-amd-infer`](https://github.com/SaloQT/rdna4-amd-infer) 最新主線（`90f9ca1`，含已合併的 [PR #54](https://github.com/SaloQT/rdna4-amd-infer/pull/54) 與後續首字預填修正與多項看圖快取修復），專門針對 AMD Radeon RX 9070 XT（16 GB、Windows 11）運行 PrismML Ternary Bonsai 2.5 27B：在 256K 長上下文與圖片輸入同時啟用下，最新實測 3.2K 冷啟動預填達 **1,078.7 tok/s**、生成達 **180.8 tok/s**（Open WebUI 串流中位數 **136.8 tok/s**），且不溢位到系統記憶體。
 
 主要改動包含 8 支零溢位 RDNA4 專用計算核心、免複製的 98,304 詞草稿表（保留完整常用繁簡中文、英文與程式碼，省下 141.6 MB 顯存）、動態 256K 緩衝配置，以及 Windows DXGI 顯存保留（開啟 Chrome 或 Blender 時仍維持 15.06 GiB 可用配額）。
 
